@@ -28,7 +28,7 @@ func TestTheEnvMapFile(t *testing.T) {
 			return err
 		}, true},
 		{"a write over a malformed file is refused, the file left for a person to fix", "stg: [not, a, map\n", func(path string) error {
-			err := PutEnvar(path, "prod", map[string]string{"API_URL": "https://api.example.com"})
+			err := PutEnvar(path, "prod", "backend", map[string]string{"API_URL": "https://api.example.com"})
 			if raw, _ := os.ReadFile(path); string(raw) != "stg: [not, a, map\n" {
 				t.Errorf("the file was rewritten:\n%s", raw)
 			}

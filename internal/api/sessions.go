@@ -39,7 +39,8 @@ type sessionView struct {
 	Priming *primingView `json:"priming,omitempty"`
 }
 
-func view(s store.Session, running bool) sessionView {
+// view shows a session under the name its key gave it.
+func view(p *permit, s store.Session, running bool) sessionView {
 	status := "stopped"
 	if s.Kind == store.Headless {
 		// A headless session is a uuid between queries, not a process. There
@@ -49,7 +50,7 @@ func view(s store.Session, running bool) sessionView {
 		status = "running"
 	}
 	return sessionView{
-		Name: s.Name, Dir: s.Dir, Kind: s.Kind, Status: status, Repo: s.Repo, RCURL: s.RCURL,
+		Name: strings.TrimPrefix(s.Name, p.own("")), Dir: s.Dir, Kind: s.Kind, Status: status, Repo: s.Repo, RCURL: s.RCURL,
 		SessionID: s.ClaudeSessionID, SystemPrompt: s.SystemPrompt,
 		PermissionMode: s.PermissionMode, Model: s.Model, Effort: s.Effort,
 		Context: s.Context, Env: slices.Sorted(maps.Keys(s.Env)), Turns: s.Turns,
@@ -69,7 +70,8 @@ type createSessionRequest struct {
 	// role permits, so a key can never set what changes how the box runs.
 	Env map[string]string `json:"env"`
 	// EnvFrom names an entry of the box's env map whose variables the session is created
-	// with as well, copied in now; each must be one the caller's role permits, as Env's are.
+	// with as well, copied in now; it must be the caller's own entry, and each variable one
+	// the caller's role permits, as Env's are.
 	EnvFrom *string `json:"env_from"`
 	// Skills are invoked as turns once the session exists, in the order
 	// given. Each costs a real turn, so respond_within is required with them.
@@ -141,15 +143,17 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		// Another key's entry answers as absent: where a session's tools call is the
+		// deployment's choice, never the request's.
 		entry, ok := envs[*req.EnvFrom]
-		if !ok {
-			fail(w, http.StatusBadRequest, fmt.Sprintf("no entry %q in %s", *req.EnvFrom, s.EnvarsPath))
+		if !ok || entry.Owner != caller(r).Label {
+			fail(w, http.StatusBadRequest, fmt.Sprintf("this key has no entry %q in %s", *req.EnvFrom, s.EnvarsPath))
 			return
 		}
-		if refusedEnv(w, entry, caller(r).role().SessionEnv) {
+		if refusedEnv(w, entry.Env, caller(r).role().SessionEnv) {
 			return
 		}
-		env = maps.Clone(entry)
+		env = maps.Clone(entry.Env)
 		maps.Copy(env, req.Env)
 	}
 	for _, name := range req.Skills {
@@ -170,7 +174,8 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		}
 		wait = w2
 	}
-	if existing, err := s.Store.Get(req.Name); err != nil {
+	stored := caller(r).own(req.Name)
+	if existing, err := s.Store.Get(stored); err != nil {
 		fail(w, http.StatusInternalServerError, err.Error())
 		return
 	} else if existing != nil {
@@ -183,7 +188,7 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	dir := filepath.Join(root, req.Name)
+	dir := filepath.Join(root, stored)
 	if err := workspace.Prepare(dir, req.Repo); err != nil {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
@@ -195,7 +200,7 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sess := store.Session{
-		Name: req.Name, Dir: dir, Repo: req.Repo, Kind: store.Headless,
+		Name: stored, Dir: dir, Repo: req.Repo, Kind: store.Headless,
 		// The conversation is named now and created by the first query.
 		ClaudeSessionID: uuid.NewString(),
 		SystemPrompt:    req.SystemPrompt,
@@ -211,7 +216,7 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	created := view(sess, false)
+	created := view(caller(r), sess, false)
 	if len(req.Skills) > 0 {
 		p := s.prime(&sess, req.Skills, wait)
 		created.Priming = &p
@@ -219,7 +224,8 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, created)
 }
 
-func (s *Server) listSessions(w http.ResponseWriter, _ *http.Request) {
+// listSessions lists the caller's own sessions.
+func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 	recorded, err := s.Store.List()
 	if err != nil {
 		fail(w, http.StatusInternalServerError, err.Error())
@@ -233,7 +239,9 @@ func (s *Server) listSessions(w http.ResponseWriter, _ *http.Request) {
 	}
 	out := make([]sessionView, 0, len(recorded))
 	for _, sess := range recorded {
-		out = append(out, view(sess, live[sess.Name]))
+		if _, mine := caller(r).public(sess.Name); mine {
+			out = append(out, view(caller(r), sess, live[sess.Name]))
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"sessions": out})
 }
@@ -243,8 +251,8 @@ func (s *Server) listSessions(w http.ResponseWriter, _ *http.Request) {
 // An interactive session is someone's phone session: a query or a command from
 // here would be a second writer on a transcript a human is already using, and
 // turns would interleave.
-func (s *Server) headless(w http.ResponseWriter, name string) *store.Session {
-	sess, err := s.Store.Get(name)
+func (s *Server) headless(w http.ResponseWriter, r *http.Request, name string) *store.Session {
+	sess, err := s.Store.Get(caller(r).own(name))
 	if err != nil {
 		fail(w, http.StatusInternalServerError, err.Error())
 		return nil
@@ -263,7 +271,7 @@ func (s *Server) headless(w http.ResponseWriter, name string) *store.Session {
 
 func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	sess, err := s.Store.Get(name)
+	sess, err := s.Store.Get(caller(r).own(name))
 	if err != nil {
 		fail(w, http.StatusInternalServerError, err.Error())
 		return
@@ -272,8 +280,7 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotFound, fmt.Sprintf("no session named %q", name))
 		return
 	}
-	// Readable whatever its kind: "what is on this box" is one question.
-	writeJSON(w, http.StatusOK, view(*sess, s.Tmux.Has(name)))
+	writeJSON(w, http.StatusOK, view(caller(r), *sess, s.Tmux.Has(sess.Name)))
 }
 
 // deleteSession forgets a session and its history.
@@ -283,14 +290,14 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 // transcript is the session, the directory is the work.
 func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	sess := s.headless(w, name)
+	sess := s.headless(w, r, name)
 	if sess == nil {
 		return
 	}
 	// A query in flight is cancelled rather than refused: cbx kill succeeds on
 	// a session that is already gone because the intent is that it be gone,
 	// and the same reading applies when the obstacle is a running query.
-	if job, _ := s.Store.RunningJob(name); job != nil {
+	if job, _ := s.Store.RunningJob(sess.Name); job != nil {
 		s.cancel(job.ID)
 		s.Store.FinishJob(job.ID, store.Cancelled, "", "the session was deleted")
 	}
@@ -299,8 +306,8 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 	}
 	// The register goes with the session, so a name reused later does not
 	// inherit what the last one could hand back.
-	s.Store.DeleteArtifacts(name)
-	if err := s.Store.Delete(name); err != nil {
+	s.Store.DeleteArtifacts(sess.Name)
+	if err := s.Store.Delete(sess.Name); err != nil {
 		fail(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -325,7 +332,7 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 var skillName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 
 func (s *Server) putSkill(w http.ResponseWriter, r *http.Request) {
-	sess := s.headless(w, r.PathValue("name"))
+	sess := s.headless(w, r, r.PathValue("name"))
 	if sess == nil {
 		return
 	}
@@ -361,7 +368,7 @@ func (s *Server) putSkill(w http.ResponseWriter, r *http.Request) {
 // the context cbx copies at creation lives in <dir>/CLAUDE.md, so neither
 // write disturbs the other. An empty body removes it.
 func (s *Server) putInstructions(w http.ResponseWriter, r *http.Request) {
-	sess := s.headless(w, r.PathValue("name"))
+	sess := s.headless(w, r, r.PathValue("name"))
 	if sess == nil {
 		return
 	}

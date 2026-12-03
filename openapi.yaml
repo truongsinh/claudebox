@@ -138,11 +138,12 @@ paths:
   /envs:
     get:
       tags: [envs]
-      summary: List the box's env map
+      summary: List the calling key's entries of the env map
       description: |
-        Each entry by name, with the variables it sets by name. Values are never
-        shown, as a session's env values are not. Read from `envars.yaml`, beside
-        the box's config, on every request.
+        Each of the calling key's entries by name, with the variables it sets by
+        name. Another key's entries are not listed. Values are never shown, as a
+        session's env values are not. Read from `envars.yaml`, beside the box's
+        config, on every request.
       responses:
         "200":
           description: The entries
@@ -166,6 +167,11 @@ paths:
         entry sets at least one. A malformed `envars.yaml` is refused rather than
         overwritten. Which of an entry's names a session may take is still its
         key's role's `session_env`.
+
+        An entry belongs to the key that first wrote it, and another key's write
+        is refused with `403`, so one deployment's key cannot repoint where
+        another's sessions call. An entry written before entries had owners
+        belongs to no key, and no session can take it, until a key writes it.
       requestBody:
         required: true
         content:
@@ -183,10 +189,17 @@ paths:
                   env: { type: array, items: { type: string } }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: The entry belongs to another key
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
     delete:
       tags: [envs]
-      summary: Remove an entry
-      description: Sessions already made from it keep the values they were given.
+      summary: Remove one of the calling key's entries
+      description: |
+        Sessions already made from it keep the values they were given. Another
+        key's entry answers `404`, as an absent one does.
       responses:
         "204": { description: Removed }
         "401": { $ref: "#/components/responses/Unauthorized" }
@@ -215,8 +228,12 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
     get:
       tags: [sessions]
-      summary: List every session on the box
-      description: Both kinds, because "what is on this box" is one question. Interactive ones are read-only here.
+      summary: List the calling key's sessions
+      description: |
+        Sessions belong to the key that created them. A key lists, inspects,
+        asks, reads and deletes only its own; another key's session, and an
+        interactive session started on the box, answer `404`. Two keys may each
+        have a session of the same name.
       responses:
         "200":
           description: The sessions
@@ -236,7 +253,7 @@ paths:
     get:
       tags: [sessions]
       summary: Inspect a session
-      description: Readable whatever its kind. Resuming needs no state, so this is a plain read.
+      description: The calling key's session. Resuming needs no state, so this is a plain read.
       responses:
         "200":
           description: The session
@@ -653,8 +670,9 @@ components:
             is created with as well. Copied in at creation: a later edit or
             delete of the entry reaches only sessions made after it. The session
             takes the union of the entry and `env`, `env`'s value winning on a
-            name in both. Each name must be one the calling key's role may set;
-            an unknown or empty entry is refused.
+            name in both. It must be one of the calling key's own entries, and
+            each name one the calling key's role may set; another key's entry is
+            refused as an unknown or empty one is.
           example: preview.1234
         skills:
           type: array

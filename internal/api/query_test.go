@@ -302,7 +302,7 @@ func TestATurnThatReachedTheModelAdvancesTurns(t *testing.T) {
 	h.headlessSession("q", "uuid-q", 0)
 
 	h.do("POST", "/sessions/q/query", map[string]any{"prompt": "hi", "respond_within": "10s"})
-	got, _ := h.Store.Get("q")
+	got, _ := h.Store.Get(h.stored("q"))
 	if got == nil || got.Turns != 1 {
 		t.Fatalf("turns = %v, want 1", got)
 	}
@@ -318,7 +318,7 @@ func TestALocallyHandledTurnDoesNotAdvanceTurns(t *testing.T) {
 	h.headlessSession("q", "uuid-q", 0)
 
 	h.do("POST", "/sessions/q/query", map[string]any{"prompt": "hi", "respond_within": "10s"})
-	got, _ := h.Store.Get("q")
+	got, _ := h.Store.Get(h.stored("q"))
 	if got == nil || got.Turns != 0 {
 		t.Fatalf("turns = %v, want 0", got)
 	}
@@ -396,7 +396,7 @@ func TestClearRotatesTheConversationInsteadOfForwarding(t *testing.T) {
 	if ran {
 		t.Error("forwarded /clear to Claude — measured: that reports success and clears nothing")
 	}
-	got, _ := h.Store.Get("q")
+	got, _ := h.Store.Get(h.stored("q"))
 	if got == nil || got.ClaudeSessionID == sess.ClaudeSessionID {
 		t.Fatalf("conversation id unchanged: %v", got)
 	}
@@ -519,7 +519,7 @@ func TestASlashCommandStillTakesTheSessionsEffort(t *testing.T) {
 
 	})
 	h.do("POST", "/sessions", map[string]any{"name": "qc", "effort": claude.High})
-	sess, _ := h.Store.Get("qc")
+	sess, _ := h.Store.Get(h.stored("qc"))
 	convo = sess.ClaudeSessionID
 
 	// The override is on queries only. A declared slash command is the box's

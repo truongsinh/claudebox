@@ -58,7 +58,7 @@ func TestCreateSessionRefusesEnv(t *testing.T) {
 			if w.Code != http.StatusBadRequest {
 				t.Fatalf("got %d %s, want 400", w.Code, w.Body)
 			}
-			if sess, _ := h.Store.Get("env-refused"); sess != nil {
+			if sess, _ := h.Store.Get(h.stored("env-refused")); sess != nil {
 				t.Errorf("a refused session was recorded")
 			}
 		})
@@ -97,7 +97,7 @@ func TestAQuerySetsOnlyItsRolesQueryEnvNames(t *testing.T) {
 
 			w := h.do("POST", "/sessions/env-turn/query", map[string]any{"prompt": "hi", "respond_within": "10s", "env": c.turn})
 
-			sess, _ := h.Store.Get("env-turn")
+			sess, _ := h.Store.Get(h.stored("env-turn"))
 			if w.Code != c.wantCode || (c.wantEnv != nil && (len(seen) != 1 || !slices.Equal(seen[0], c.wantEnv))) || (c.wantEnv == nil && len(seen) != 0) {
 				t.Errorf("got %d with turns %q, want %d with %q", w.Code, seen, c.wantCode, c.wantEnv)
 			}

@@ -65,10 +65,9 @@ only one of them.
 | `interactive` | tmux session + Remote Control URL | a human, from a phone | `cbx new` |
 | `headless` | a Claude conversation id, no tmux | `claude -p`, over the API | `POST /sessions` |
 
-`GET /sessions` lists both, because "what is on this box" is one question.
-Everything else the API offers is refused on an `interactive` session with a
-`409` naming `cbx kill` or Remote Control as the way to do it. They are
-**read-only through the API**.
+An API key reaches only the headless sessions it created, so an `interactive`
+session is **not reachable through the API** at all: `cbx ls` and Remote Control
+are the way to see and drive it.
 
 This is not squeamishness. An interactive session and a query would be two
 writers on one conversation: the phone and the API would interleave turns into
@@ -225,6 +224,20 @@ a session's own are. The session takes the union of the entry and its own env,
 its own value winning on a name in both, so a caller can take an entry and still
 set one value differently. It is its own file because the API writes it: a write
 can never touch the roles.
+
+**An entry, and a session, belong to the key that made it.** Several deployments
+of one caller share a box, each with its own key, and each entry says where its
+deployment's tools call back. So an entry records the label of the key that first
+wrote it: another key's `PUT` is a `403`, its `DELETE` a `404`, `GET /envs` lists
+only the caller's own, and `env_from` takes only the caller's own. Were any key
+able to write any entry, a preview's key could point production's entry at its
+own host, and production's sessions would send it their credentials. An entry
+written before entries had owners belongs to no key, and no session takes it,
+until a key writes it again. Sessions are kept the same way: each key's names are
+stored under a prefix derived from its label, so two keys may each have a session
+called `site-1`, and a key never finds another's, nor an interactive session
+started on the box. The label, not the key's value, decides, so a rotated key
+keeps its entries and sessions.
 
 **Names, never values, are shown.** `GET /sessions/{name}` lists the env names
 a session was given; the values may be credentials.

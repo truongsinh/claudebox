@@ -285,7 +285,7 @@ func TestDeletingASessionClearsItsRegister(t *testing.T) {
 	h.do("DELETE", "/sessions/gone", nil)
 
 	// A name reused later must not inherit what the last session could hand back.
-	if got, _ := h.Store.Artifacts("gone"); len(got) != 0 {
+	if got, _ := h.Store.Artifacts(h.stored("gone")); len(got) != 0 {
 		t.Errorf("the register survived the session: %v", got)
 	}
 }

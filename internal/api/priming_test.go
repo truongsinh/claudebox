@@ -198,7 +198,7 @@ func TestPrimingAdvancesTurnsSoTheNextQueryResumes(t *testing.T) {
 	h.do("POST", "/sessions", map[string]any{
 		"name": "turns", "skills": []string{"inline"}, "respond_within": "30s",
 	})
-	got, _ := h.Store.Get("turns")
+	got, _ := h.Store.Get(h.stored("turns"))
 	if got == nil || got.Turns != 1 {
 		t.Fatalf("turns = %v, want 1 — the next query must resume, not recreate", got)
 	}
@@ -254,7 +254,7 @@ func TestASessionSurvivesFailedPriming(t *testing.T) {
 	h.do("POST", "/sessions", map[string]any{
 		"name": "half", "skills": []string{"nope"}, "respond_within": "30s",
 	})
-	got, _ := h.Store.Get("half")
+	got, _ := h.Store.Get(h.stored("half"))
 	if got == nil {
 		t.Fatal("the session was rolled back — priming failing is not creation failing")
 	}

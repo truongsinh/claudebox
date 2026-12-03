@@ -11,7 +11,9 @@
 package store
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -87,6 +89,14 @@ func DefaultPath() string {
 		return filepath.Join(os.TempDir(), "cbx", "sessions.db")
 	}
 	return filepath.Join(home, ".local", "state", "cbx", "sessions.db")
+}
+
+// OwnedName is the stored name of an API key's session: each key's names sit under a
+// prefix of its own, derived from its label, which survives a rotation, and hashed because a
+// label may hold any character.
+func OwnedName(label, name string) string {
+	sum := sha256.Sum256([]byte(label))
+	return hex.EncodeToString(sum[:8]) + "." + name
 }
 
 // Open creates the database if it does not exist.

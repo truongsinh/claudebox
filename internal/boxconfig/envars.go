@@ -2,9 +2,11 @@ package boxconfig
 
 // envars.yaml: named env entries a session can take whole, such as one per deployment
 // of a caller that reaches this box from several places. Its own file, beside cbx.yaml,
-// because the API writes it: a write here can never touch the roles.
+// because the API writes it: a write here can never touch the roles. Each entry belongs to
+// the key that first wrote it, so one deployment's key cannot repoint another's tools.
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,8 +15,30 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Envars maps an entry's name to the variables it sets.
-type Envars map[string]map[string]string
+// Envars maps an entry's name to the entry.
+type Envars map[string]Entry
+
+// Entry is the variables one entry sets, and the label of the key it belongs to.
+type Entry struct {
+	Owner string            `yaml:"owner"`
+	Env   map[string]string `yaml:"env"`
+}
+
+// UnmarshalYAML also reads an entry written before entries had owners, a bare map of
+// variables: it belongs to no key until one writes it again.
+func (e *Entry) UnmarshalYAML(n *yaml.Node) error {
+	type owned Entry
+	var o owned
+	if err := n.Decode(&o); err == nil && o.Env != nil {
+		*e = Entry(o)
+		return nil
+	}
+	*e = Entry{}
+	return n.Decode(&e.Env)
+}
+
+// ErrNotYours is a write to an entry another key owns.
+var ErrNotYours = errors.New("this entry belongs to another key")
 
 // DefaultEnvarsPath is where the entries live, beside cbx.yaml.
 func DefaultEnvarsPath() string { return filepath.Join(configDir(), "envars.yaml") }
@@ -40,32 +64,42 @@ func LoadEnvars(path string) (Envars, error) {
 	return envs, nil
 }
 
-// PutEnvar adds or replaces one entry. A malformed file is refused rather than
-// overwritten, so the entries a person can still read in it are not lost.
-func PutEnvar(path, name string, vars map[string]string) error {
-	return editEnvars(path, func(envs Envars) bool { envs[name] = vars; return true })
+// PutEnvar adds or replaces one entry for owner. An entry another key owns is refused with
+// ErrNotYours; one with no owner yet becomes owner's. A malformed file is refused rather
+// than overwritten, so the entries a person can still read in it are not lost.
+func PutEnvar(path, name, owner string, vars map[string]string) error {
+	return editEnvars(path, func(envs Envars) (bool, error) {
+		if held := envs[name].Owner; held != "" && held != owner {
+			return false, ErrNotYours
+		}
+		envs[name] = Entry{Owner: owner, Env: vars}
+		return true, nil
+	})
 }
 
-// DeleteEnvar removes one entry, reporting whether it was there.
-func DeleteEnvar(path, name string) (bool, error) {
+// DeleteEnvar removes one of owner's entries, reporting whether owner had it.
+func DeleteEnvar(path, name, owner string) (bool, error) {
 	var found bool
-	err := editEnvars(path, func(envs Envars) bool {
-		_, found = envs[name]
-		delete(envs, name)
-		return found
+	err := editEnvars(path, func(envs Envars) (bool, error) {
+		entry, ok := envs[name]
+		found = ok && entry.Owner == owner
+		if found {
+			delete(envs, name)
+		}
+		return found, nil
 	})
 	return found, err
 }
 
-func editEnvars(path string, edit func(Envars) bool) error {
+func editEnvars(path string, edit func(Envars) (bool, error)) error {
 	envarsMu.Lock()
 	defer envarsMu.Unlock()
 	envs, err := LoadEnvars(path)
 	if err != nil {
 		return err
 	}
-	if !edit(envs) {
-		return nil
+	if changed, err := edit(envs); !changed || err != nil {
+		return err
 	}
 	out, err := yaml.Marshal(envs)
 	if err != nil {

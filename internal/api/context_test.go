@@ -31,7 +31,7 @@ func knowledge(t *testing.T, files map[string]string) *harness {
 
 func claudeMD(t *testing.T, h *harness, session string) string {
 	t.Helper()
-	sess, err := h.Store.Get(session)
+	sess, err := h.Store.Get(h.stored(session))
 	if err != nil || sess == nil {
 		t.Fatalf("no session %q: %v", session, err)
 	}
@@ -69,7 +69,7 @@ func TestContextIsRecordedOnTheSession(t *testing.T) {
 	h.do("POST", "/sessions", map[string]any{"name": "rec", "context": []string{"domains/x.md"}})
 
 	// "What did this report know" has to have an answer after the fact.
-	got, _ := h.Store.Get("rec")
+	got, _ := h.Store.Get(h.stored("rec"))
 	if got == nil || len(got.Context) != 1 || got.Context[0] != "domains/x.md" {
 		t.Fatalf("context = %v", got)
 	}
@@ -90,7 +90,7 @@ func TestAnAbsentContextFileIsRefusedBeforeTheSessionExists(t *testing.T) {
 	}
 	// A session created without the knowledge it asked for only shows up later,
 	// in what it writes.
-	if got, _ := h.Store.Get("nope"); got != nil {
+	if got, _ := h.Store.Get(h.stored("nope")); got != nil {
 		t.Error("the session was created anyway")
 	}
 }
@@ -166,7 +166,7 @@ func TestWritingContextTwiceDoesNotStack(t *testing.T) {
 func TestNoContextWritesNoClaudeMD(t *testing.T) {
 	h := knowledge(t, map[string]string{"domains/x.md": "x"})
 	h.do("POST", "/sessions", map[string]any{"name": "bare"})
-	sess, _ := h.Store.Get("bare")
+	sess, _ := h.Store.Get(h.stored("bare"))
 	if _, err := os.Stat(filepath.Join(sess.Dir, "CLAUDE.md")); !os.IsNotExist(err) {
 		t.Error("a session with no context got a CLAUDE.md anyway")
 	}
@@ -192,7 +192,7 @@ func TestContextSurvivesTheConversationBeingCleared(t *testing.T) {
 	if after := claudeMD(t, h, "keep"); after != before {
 		t.Errorf("clearing the conversation changed the session's context:\n%s", after)
 	}
-	got, _ := h.Store.Get("keep")
+	got, _ := h.Store.Get(h.stored("keep"))
 	if got == nil || len(got.Context) != 1 {
 		t.Errorf("the recorded context did not survive: %v", got)
 	}
@@ -203,7 +203,7 @@ func TestContextSurvivesAServerRestart(t *testing.T) {
 	h := knowledge(t, map[string]string{"domains/x.md": "persisted knowledge"})
 	h.do("POST", "/sessions", map[string]any{"name": "restarted", "context": []string{"domains/x.md"}})
 
-	sess, _ := h.Store.Get("restarted")
+	sess, _ := h.Store.Get(h.stored("restarted"))
 	body, err := os.ReadFile(filepath.Join(sess.Dir, "CLAUDE.md"))
 	if err != nil || !strings.Contains(string(body), "persisted knowledge") {
 		t.Fatalf("context is not on disk: %v", err)

@@ -23,7 +23,10 @@ import (
 // faked — the unique index that enforces one query per session is load-bearing
 // behaviour, and a mock store would assert nothing about it.
 
-const testKey = "cbx_live_test-key"
+const (
+	testKey  = "cbx_live_test-key"
+	otherKey = "cbx_live_other-key"
+)
 
 // testConfig is the policy every harness runs under: one role that can do
 // everything, so a test asserting something else is asserting it on purpose.
@@ -67,6 +70,11 @@ func answering(t *testing.T, run claude.Runner) *harness {
 	// test cannot accidentally grant itself something by constructing it.
 	if _, err := st.AdoptKey("tester", testKey, "tester"); err != nil {
 		t.Fatalf("register the test key: %v", err)
+	}
+	// A second deployment's key on the same role, so a test can show what one key cannot
+	// reach of another's.
+	if _, err := st.AdoptKey("other", otherKey, "tester"); err != nil {
+		t.Fatalf("register the other key: %v", err)
 	}
 
 	var n atomic.Int64
@@ -113,6 +121,11 @@ func result(sessionID, answer string, turns int) string {
 
 func (h *harness) do(method, path string, body any) *httptest.ResponseRecorder {
 	h.t.Helper()
+	return h.doAs(testKey, method, path, body)
+}
+
+func (h *harness) doAs(key, method, path string, body any) *httptest.ResponseRecorder {
+	h.t.Helper()
 	var r *http.Request
 	if body == nil {
 		r = httptest.NewRequest(method, path, nil)
@@ -122,7 +135,7 @@ func (h *harness) do(method, path string, body any) *httptest.ResponseRecorder {
 		b, _ := json.Marshal(body)
 		r = httptest.NewRequest(method, path, bytes.NewReader(b))
 	}
-	r.Header.Set("Authorization", "Bearer "+testKey)
+	r.Header.Set("Authorization", "Bearer "+key)
 	w := httptest.NewRecorder()
 	h.Handler().ServeHTTP(w, r)
 	return w
@@ -137,14 +150,17 @@ func (h *harness) json(w *httptest.ResponseRecorder) map[string]any {
 	return v
 }
 
-// headlessSession records one directly, so tests do not depend on the create
-// endpoint working.
+// stored is the name the test key's session of that name is kept under.
+func (h *harness) stored(name string) string { return store.OwnedName("tester", name) }
+
+// headlessSession records one directly, as the test key's, so tests do not depend on the
+// create endpoint working.
 func (h *harness) headlessSession(name, sessionID string, turns int) store.Session {
 	h.t.Helper()
 	dir := filepath.Join(h.t.TempDir(), name)
 	os.MkdirAll(dir, 0o755)
 	s := store.Session{
-		Name: name, Dir: dir, Kind: store.Headless,
+		Name: h.stored(name), Dir: dir, Kind: store.Headless,
 		ClaudeSessionID: sessionID, Turns: turns,
 	}
 	if err := h.Store.Put(s); err != nil {
@@ -280,7 +296,7 @@ func TestTheRoleDecidesTheSessionsPermissionMode(t *testing.T) {
 	h.do("POST", "/sessions", map[string]any{
 		"name": "moded", "permission_mode": "bypassPermissions",
 	})
-	got, _ := h.Store.Get("moded")
+	got, _ := h.Store.Get(h.stored("moded"))
 	if got == nil || got.PermissionMode != claude.AcceptEdits {
 		t.Fatalf("permission_mode = %v, want the role's %q", got, claude.AcceptEdits)
 	}
@@ -309,7 +325,7 @@ func TestCreateMakesAHeadlessSession(t *testing.T) {
 func TestCreateStoresThePermissionMode(t *testing.T) {
 	h := answering(t, answers("s", "hi"))
 	h.do("POST", "/sessions", map[string]any{"name": "pm", "permission_mode": claude.AcceptEdits})
-	got, _ := h.Store.Get("pm")
+	got, _ := h.Store.Get(h.stored("pm"))
 	if got == nil || got.PermissionMode != claude.AcceptEdits {
 		t.Fatalf("stored = %v", got)
 	}
@@ -333,52 +349,6 @@ func TestCreateRefusesADuplicate(t *testing.T) {
 	}
 }
 
-func TestListReportsBothKinds(t *testing.T) {
-	h := answering(t, answers("s", "hi"))
-	h.headlessSession("headless-one", "uuid-1", 0)
-	h.Store.Put(store.Session{Name: "phone", Dir: "/workspace/phone", Kind: store.Interactive})
-
-	got := h.json(h.do("GET", "/sessions", nil))
-	list, _ := got["sessions"].([]any)
-	if len(list) != 2 {
-		t.Fatalf("listed %d sessions, want 2: %s", len(list), h.do("GET", "/sessions", nil).Body)
-	}
-	kinds := map[string]bool{}
-	for _, s := range list {
-		kinds[s.(map[string]any)["kind"].(string)] = true
-	}
-	if !kinds[store.Headless] || !kinds[store.Interactive] {
-		t.Errorf("kinds = %v — what is on this box is one question", kinds)
-	}
-}
-
-func TestMutatingAnInteractiveSessionIsRefused(t *testing.T) {
-	h := answering(t, answers("s", "hi"))
-	h.Store.Put(store.Session{Name: "phone", Dir: "/workspace/phone", Kind: store.Interactive})
-
-	cases := []struct {
-		method, path string
-		body         any
-	}{
-		{"POST", "/sessions/phone/query", map[string]any{"prompt": "hi", "respond_within": "1s"}},
-		{"POST", "/sessions/phone/command", map[string]any{"command": "/clear"}},
-		{"DELETE", "/sessions/phone", nil},
-	}
-	for _, c := range cases {
-		w := h.do(c.method, c.path, c.body)
-		if w.Code != http.StatusConflict {
-			t.Errorf("%s %s: code = %d, want 409", c.method, c.path, w.Code)
-		}
-		if !strings.Contains(w.Body.String(), "Remote Control") {
-			t.Errorf("%s %s: error does not say where to do it: %s", c.method, c.path, w.Body)
-		}
-	}
-	// Reading it is still fine.
-	if w := h.do("GET", "/sessions/phone", nil); w.Code != http.StatusOK {
-		t.Errorf("GET on an interactive session: %d", w.Code)
-	}
-}
-
 func TestDeleteRemovesTheRowAndTheTranscript(t *testing.T) {
 	h := answering(t, answers("s", "hi"))
 	sess := h.headlessSession("gone", "uuid-gone", 1)
@@ -390,7 +360,7 @@ func TestDeleteRemovesTheRowAndTheTranscript(t *testing.T) {
 	if w := h.do("DELETE", "/sessions/gone", nil); w.Code != http.StatusOK {
 		t.Fatalf("code = %d: %s", w.Code, w.Body)
 	}
-	if got, _ := h.Store.Get("gone"); got != nil {
+	if got, _ := h.Store.Get(h.stored("gone")); got != nil {
 		t.Error("the row survived")
 	}
 	if _, err := os.Stat(transcript); err == nil {
@@ -415,7 +385,7 @@ func TestDeleteLeavesTheProjectDirectory(t *testing.T) {
 func TestSystemPromptIsStoredAtCreation(t *testing.T) {
 	h := answering(t, answers("s", "hi"))
 	h.do("POST", "/sessions", map[string]any{"name": "sp", "system_prompt": "be terse"})
-	got, _ := h.Store.Get("sp")
+	got, _ := h.Store.Get(h.stored("sp"))
 	if got == nil || got.SystemPrompt != "be terse" {
 		t.Errorf("stored = %v", got)
 	}
@@ -519,7 +489,7 @@ func TestCreateStoresModelAndEffort(t *testing.T) {
 	h.do("POST", "/sessions", map[string]any{
 		"name": "me", "model": "opus[1m]", "effort": claude.XHigh,
 	})
-	got, _ := h.Store.Get("me")
+	got, _ := h.Store.Get(h.stored("me"))
 	if got == nil || got.Model != "opus[1m]" || got.Effort != claude.XHigh {
 		t.Fatalf("stored = %+v", got)
 	}

@@ -18,9 +18,9 @@ type jobView struct {
 	ExpiresAt string `json:"expires_at"`
 }
 
-func jobOf(j store.Job) jobView {
+func jobOf(p *permit, j store.Job) jobView {
 	return jobView{
-		ID: j.ID, Session: j.SessionName, Status: j.Status,
+		ID: j.ID, Session: strings.TrimPrefix(j.SessionName, p.own("")), Status: j.Status,
 		Answer: j.Answer, Error: j.Error,
 		ExpiresAt: j.ExpiresAt.UTC().Format(time.RFC3339),
 	}
@@ -46,7 +46,7 @@ func (s *Server) getJob(w http.ResponseWriter, r *http.Request) {
 
 	deadline := s.now().Add(wait)
 	for {
-		job, err := s.Store.JobByID(id)
+		job, err := s.ownJob(r, id)
 		if err != nil {
 			fail(w, http.StatusInternalServerError, err.Error())
 			return
@@ -56,7 +56,7 @@ func (s *Server) getJob(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if job.Status != store.Running || !s.now().Before(deadline) {
-			writeJSON(w, http.StatusOK, jobOf(*job))
+			writeJSON(w, http.StatusOK, jobOf(caller(r), *job))
 			return
 		}
 		select {
@@ -67,6 +67,18 @@ func (s *Server) getJob(w http.ResponseWriter, r *http.Request) {
 		case <-time.After(pollInterval):
 		}
 	}
+}
+
+// ownJob reads a job of one of the caller's sessions; another key's job is absent.
+func (s *Server) ownJob(r *http.Request, id string) (*store.Job, error) {
+	job, err := s.Store.JobByID(id)
+	if job == nil || err != nil {
+		return nil, err
+	}
+	if _, mine := caller(r).public(job.SessionName); !mine {
+		return nil, nil
+	}
+	return job, nil
 }
 
 func waitParam(raw string) (time.Duration, error) {
@@ -83,7 +95,7 @@ func waitParam(raw string) (time.Duration, error) {
 // deleteJob means "I am done with this", in both states a job can be in.
 func (s *Server) deleteJob(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	job, err := s.Store.JobByID(id)
+	job, err := s.ownJob(r, id)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, err.Error())
 		return

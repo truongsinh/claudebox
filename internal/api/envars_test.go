@@ -138,7 +138,7 @@ func TestCreateSessionFromAnEntryRefuses(t *testing.T) {
 	}{
 		{"an unknown entry", "", map[string]any{"env_from": "nowhere"}, http.StatusBadRequest, "nowhere"},
 		{"an empty env_from", "", map[string]any{"env_from": ""}, http.StatusBadRequest, "env_from"},
-		{"an entry naming a variable outside the role's session_env", "stg:\n  SECRET_TOKEN: x\n",
+		{"an entry naming a variable outside the role's session_env", "stg:\n  owner: tester\n  env:\n    SECRET_TOKEN: x\n",
 			map[string]any{"env_from": "stg"}, http.StatusBadRequest, "SECRET_TOKEN"},
 		{"a malformed envars.yaml", "stg: [not, a, map\n", map[string]any{"env_from": "stg"},
 			http.StatusInternalServerError, "envars.yaml"},
@@ -159,7 +159,7 @@ func TestCreateSessionFromAnEntryRefuses(t *testing.T) {
 			if w.Code != c.status || !strings.Contains(w.Body.String(), c.says) {
 				t.Fatalf("got %d %s, want %d naming %q", w.Code, w.Body, c.status, c.says)
 			}
-			if sess, _ := h.Store.Get("refused-entry"); sess != nil {
+			if sess, _ := h.Store.Get(h.stored("refused-entry")); sess != nil {
 				t.Errorf("a session was made: %+v", sess)
 			}
 		})

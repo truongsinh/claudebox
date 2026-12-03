@@ -89,7 +89,7 @@ func window(rw *respondWithin) (time.Duration, error) {
 }
 
 func (s *Server) query(w http.ResponseWriter, r *http.Request) {
-	sess := s.headless(w, r.PathValue("name"))
+	sess := s.headless(w, r, r.PathValue("name"))
 	if sess == nil {
 		return
 	}
@@ -154,7 +154,7 @@ type commandRequest struct {
 }
 
 func (s *Server) command(w http.ResponseWriter, r *http.Request) {
-	sess := s.headless(w, r.PathValue("name"))
+	sess := s.headless(w, r, r.PathValue("name"))
 	if sess == nil {
 		return
 	}

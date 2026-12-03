@@ -101,7 +101,7 @@ func call(t *testing.T, ts *httptest.Server, method, path string, body any) (int
 	return resp.StatusCode, v
 }
 
-// session records a headless session pointing at dir, bypassing the create
+// session records a headless session of the e2e key pointing at dir, bypassing the create
 // endpoint so the workspace stays inside the test's temp directory.
 func session(t *testing.T, st *store.Store, name, dir string) store.Session {
 	t.Helper()
@@ -109,7 +109,7 @@ func session(t *testing.T, st *store.Store, name, dir string) store.Session {
 		t.Fatal(err)
 	}
 	s := store.Session{
-		Name: name, Dir: dir, Kind: store.Headless,
+		Name: store.OwnedName("e2e", name), Dir: dir, Kind: store.Headless,
 		ClaudeSessionID: newUUID(t),
 	}
 	if err := st.Put(s); err != nil {
@@ -147,7 +147,7 @@ func TestCreateQueryAnswerLifecycle(t *testing.T) {
 		t.Errorf("answer = %v", got["answer"])
 	}
 	// The turn reached the model, so the session can be resumed next time.
-	after, _ := st.Get("e2e-query")
+	after, _ := st.Get(store.OwnedName("e2e", "e2e-query"))
 	if after == nil || after.Turns < 1 {
 		t.Errorf("turns = %v, want at least 1", after)
 	}
@@ -177,7 +177,7 @@ func TestClearActuallyForgetsTheCodeword(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("/clear: %d %v", code, cleared)
 	}
-	after, _ := st.Get("e2e-clear")
+	after, _ := st.Get(store.OwnedName("e2e", "e2e-clear"))
 	if after == nil || after.ClaudeSessionID == before.ClaudeSessionID {
 		t.Fatalf("the conversation id was not rotated: %v", after)
 	}
@@ -260,7 +260,7 @@ func TestPrimingWithAnUnknownSkillIsReported(t *testing.T) {
 		t.Fatalf("code = %d: %v", code, got)
 	}
 	t.Cleanup(func() {
-		if sess, _ := st.Get(name); sess != nil {
+		if sess, _ := st.Get(store.OwnedName("e2e", name)); sess != nil {
 			if home, err := os.UserHomeDir(); err == nil {
 				os.Remove(claude.TranscriptPath(home, sess.Dir, sess.ClaudeSessionID))
 			}

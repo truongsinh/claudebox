@@ -61,11 +61,11 @@ func artifactOf(a store.Artifact) artifactView {
 }
 
 func (s *Server) listArtifacts(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("name")
-	if s.session(w, name) == nil {
+	sess := s.session(w, r, r.PathValue("name"))
+	if sess == nil {
 		return
 	}
-	found, err := s.Store.Artifacts(name)
+	found, err := s.Store.Artifacts(sess.Name)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, err.Error())
 		return
@@ -78,14 +78,13 @@ func (s *Server) listArtifacts(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getArtifact(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("name")
-	sess := s.session(w, name)
+	sess := s.session(w, r, r.PathValue("name"))
 	if sess == nil {
 		return
 	}
 	path := filepath.ToSlash(filepath.Clean(r.PathValue("path")))
 
-	registered, err := s.Store.Artifact(name, path)
+	registered, err := s.Store.Artifact(sess.Name, path)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, err.Error())
 		return
@@ -256,8 +255,8 @@ func resolveInside(dir, rel string) (string, error) {
 
 // session loads a session of either kind. Fetching an artifact is a read, and
 // "interactive sessions are read-only through the API" is a rule about writing.
-func (s *Server) session(w http.ResponseWriter, name string) *store.Session {
-	sess, err := s.Store.Get(name)
+func (s *Server) session(w http.ResponseWriter, r *http.Request, name string) *store.Session {
+	sess, err := s.Store.Get(caller(r).own(name))
 	if err != nil {
 		fail(w, http.StatusInternalServerError, err.Error())
 		return nil

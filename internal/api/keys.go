@@ -49,6 +49,16 @@ func caller(r *http.Request) *permit {
 	return p
 }
 
+// own is where this key's session of that name is stored: sessions belong to the key that
+// created them, so two keys may use one name and neither reaches the other's session.
+func (p *permit) own(name string) string { return store.OwnedName(p.Label, name) }
+
+// public is a stored session's name as its key knows it, and false for any session this
+// key did not create.
+func (p *permit) public(stored string) (string, bool) {
+	return strings.CutPrefix(stored, p.own(""))
+}
+
 // role is this caller's role, or none at all for a caller without one.
 func (p *permit) role() boxconfig.Role {
 	if p == nil || p.Role == nil {
